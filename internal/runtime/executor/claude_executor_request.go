@@ -1292,7 +1292,13 @@ func applyClaudeHeadersWithNativeProfile(
 				isSubagent := helps.IsClaudeSubagentRequest(incomingHeaders, body)
 				isProbe := helps.IsClaudeProbeOrHelperRequest(body)
 				subagent1h := isSubagent && helps.ClaudeSubagentRequests1h(incomingHeaders, body)
-				includeExtendedCacheTTL := !helperProfile && (!isSubagent || subagent1h) && !isProbe
+				// Fork: a Thread must keep the same Anthropic-Beta on every turn, but
+				// subagent continuation turns often lack the 1h cache_control marker the
+				// create turn had, which flipped extended-cache-ttl and made Anthropic
+				// reject the turn ("does not match the stored Thread ... anthropic-beta").
+				// Any request carrying a thread object therefore always sends it.
+				inThread := ojson.GetBytesNoCopy(body, "thread").IsObject()
+				includeExtendedCacheTTL := !helperProfile && (!isSubagent || subagent1h || inThread) && !isProbe
 				baseBetas = withClaudeOAuthCredentialBetas(baseBetas, includeExtendedCacheTTL)
 			}
 		}
