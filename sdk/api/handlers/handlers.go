@@ -233,6 +233,10 @@ func requestExecutionMetadata(ctx context.Context) map[string]any {
 	}
 	if pinnedAuthID := pinnedAuthIDFromContext(ctx); pinnedAuthID != "" {
 		meta[coreexecutor.PinnedAuthMetadataKey] = pinnedAuthID
+	} else if ginCtx != nil {
+		if pin := coreauth.ResolvePinnedAccount(ginCtx.GetHeader(coreauth.PinAccountHeader)); pin != "" {
+			meta[coreexecutor.PinnedAuthMetadataKey] = pin
+		}
 	}
 	if selectedCallback := selectedAuthIDCallbackFromContext(ctx); selectedCallback != nil {
 		meta[coreexecutor.SelectedAuthCallbackMetadataKey] = selectedCallback
