@@ -799,6 +799,10 @@ func claudeCooldownMetadataForAuths(ctx context.Context, auths []*Auth, modelFor
 }
 
 func authPriority(auth *Auth) int {
+	return configuredAuthPriority(auth) + quotaBonusFor(auth)
+}
+
+func configuredAuthPriority(auth *Auth) int {
 	if auth == nil || auth.Attributes == nil {
 		return 0
 	}
