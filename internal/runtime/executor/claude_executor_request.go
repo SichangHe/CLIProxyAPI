@@ -1426,6 +1426,18 @@ func applyClaudeHeadersWithNativeProfile(
 			emittedBetas = withClaudeBetaAppended(emittedBetas, beta)
 		}
 
+		// Fork: Anthropic rejects a Thread turn whose Anthropic-Beta differs from
+		// the turn that created the Thread ("does not match the stored Thread ...
+		// differing field(s): anthropic-beta"). The rebuild above depends on each
+		// turn's body (1h cache markers, effort, thinking, advisor position), so it
+		// changes between turns. Native Claude Code keeps its own list stable per
+		// Thread, so forward it verbatim for requests that carry a thread object.
+		if confirmedClaudeCode && incomingBetas != "" && ojson.GetBytesNoCopy(body, "thread").IsObject() {
+			emittedBetas = incomingBetas
+			if useOAuthBetas {
+				emittedBetas = withClaudeOAuthCredentialBetas(emittedBetas, false)
+			}
+		}
 		if strings.TrimSpace(emittedBetas) == "" {
 			r.Header.Del("Anthropic-Beta")
 			return
