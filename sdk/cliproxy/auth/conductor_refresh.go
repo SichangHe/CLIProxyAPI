@@ -57,6 +57,7 @@ func (m *Manager) StartAutoRefresh(parent context.Context, interval time.Duratio
 		cancelPrev()
 	}
 
+	m.startEffectivePriority(parent)
 	ctx, cancelCtx := context.WithCancel(parent)
 	workers := m.refreshWorkers()
 	loop := newAuthAutoRefreshLoop(m, interval, workers)

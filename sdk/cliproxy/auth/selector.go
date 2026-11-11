@@ -362,6 +362,10 @@ func (e *modelCooldownError) Headers() http.Header {
 }
 
 func authPriority(auth *Auth) int {
+	return configuredAuthPriority(auth) + quotaBonusFor(auth)
+}
+
+func configuredAuthPriority(auth *Auth) int {
 	if auth == nil || auth.Attributes == nil {
 		return 0
 	}
