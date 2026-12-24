@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -49,6 +50,8 @@ var (
 	steadySec = flag.Int("steady", 12, "seconds of steady load")
 	server    = flag.String("server", "", "extra fields of the config's server section, e.g. 'commercial-mode: true'")
 	env       = flag.String("env", "", "extra environment for the proxy, comma separated")
+	soak      = flag.Duration("soak", 0, "instead of the phases: repeat steady load of -steady seconds and a burst for this long, with clients that hang up")
+	hungUp    atomic.Int64
 	benchID   = regexp.MustCompile(`BENCH-(\d+)-`)
 	failed    atomic.Int64
 	served    atomic.Int64
@@ -145,6 +148,9 @@ func provider(w http.ResponseWriter, r *http.Request) {
 	earlier := records[string(m[1])]
 	now := record{r.Host, r.URL.RequestURI(), fmt.Sprintf("%x", sha256.Sum256(body)), len(body), h, earlier.Attempts + 1}
 	records[string(m[1])] = now
+	if *soak > 0 { // only the last ones, or a long run fills our own memory
+		delete(records, strconv.Itoa(n-5000))
+	}
 	recMu.Unlock()
 	if *refuse && n%3 == 0 && now.Attempts == 1 {
 		w.Header().Set("Content-Type", "application/json")
@@ -287,10 +293,25 @@ func send(id int) {
 		}
 	}
 	body = nil
+	hangUp := time.Duration(0)
+	if *soak > 0 && id%17 == 5 {
+		hangUp = time.Second // before the reply starts
+	} else if *soak > 0 && id%17 == 6 {
+		hangUp = 3 * time.Second // in the middle of the reply
+	}
+	if hangUp > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), hangUp)
+		defer cancel()
+		req = req.WithContext(ctx)
+	}
 	sent := time.Now()
 	resp, err := client.Do(req)
 	req = nil
 	if err != nil {
+		if hangUp > 0 {
+			hungUp.Add(1)
+			return
+		}
 		failed.Add(1)
 		fmt.Println("request failed:", err)
 		return
@@ -314,6 +335,10 @@ func send(id int) {
 		}
 		sum.Write(sc.Bytes())
 		ok = ok || strings.Contains(sc.Text(), want)
+	}
+	if hangUp > 0 && !ok {
+		hungUp.Add(1)
+		return
 	}
 	if resp.StatusCode != 200 || !ok {
 		if failed.Add(1) < 4 {
@@ -509,6 +534,19 @@ upstream:
 			})
 		}
 		wg.Wait()
+	}
+	if *soak > 0 {
+		for end := time.Now().Add(*soak); time.Now().Before(end); {
+			steady(*steadySec)
+			report(time.Now().UTC().Format("15:04") + " steady")
+			for range *burst {
+				wg.Go(func() { send(int(next.Add(1) - 1)) })
+			}
+			wg.Wait()
+			report(fmt.Sprintf("      burst, %d hung up", hungUp.Load()))
+			snapshot("last")
+		}
+		return
 	}
 	steady(*steadySec)
 	report("steady 11")
