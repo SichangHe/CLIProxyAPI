@@ -51,6 +51,7 @@ type ResponseWriterWrapper struct {
 	statusCode          int                         // statusCode stores the HTTP status code of the response.
 	headers             map[string][]string         // headers stores the response headers.
 	logOnErrorOnly      bool                        // logOnErrorOnly enables logging only when an error response is detected.
+	bodiesReleased      bool                        // bodiesReleased is set once the request bodies kept for error logs are dropped.
 	deferredAPICapture  *logging.DeferredAPICapture // deferredAPICapture retains bounded upstream request/response attempts for error logs.
 	hijacked            bool                        // hijacked reports whether the underlying connection was hijacked.
 	panicked            bool                        // panicked records whether a handler panicked (even after committing a 2xx response).
@@ -106,6 +107,7 @@ func (w *ResponseWriterWrapper) Write(data []byte) (int, error) {
 
 	// CRITICAL: Write to client first (zero latency)
 	n, err := w.ResponseWriter.Write(data)
+	w.releaseRequestBodies(string(data[:min(len(data), len("event: error"))]))
 
 	// THEN: Handle logging based on response type
 	if w.isStreaming && w.chunkChannel != nil {
@@ -126,6 +128,22 @@ func (w *ResponseWriterWrapper) Write(data []byte) (int, error) {
 	}
 
 	return n, err
+}
+
+// releaseRequestBodies drops the request bodies kept for an error log when the first event of a reply
+// is out: the request is then never resent, and a long reply would keep them in memory. Keep-alives (SSE comments)
+// and errors do not count: after a keep-alive the request may still fail, and its log needs the bodies.
+func (w *ResponseWriterWrapper) releaseRequestBodies(data string) {
+	if w.bodiesReleased || data == "" || data[0] == ':' || strings.HasPrefix(data, "event: error") || !w.logOnErrorOnly || w.effectiveStatusCode() >= http.StatusBadRequest ||
+		!strings.Contains(w.ResponseWriter.Header().Get("Content-Type"), "text/event-stream") {
+		return
+	}
+	w.bodiesReleased = true
+	if w.requestInfo != nil && w.requestInfo.deferredBodyCapture != nil {
+		w.requestInfo.deferredBodyCapture.Release()
+		w.requestInfo.Body = nil
+	}
+	w.deferredAPICapture.ReleaseRequestBodies()
 }
 
 // FlushError forwards transport errors without bypassing inner middleware.
@@ -194,6 +212,7 @@ func (w *ResponseWriterWrapper) WriteString(data string) (int, error) {
 
 	// CRITICAL: Write to client first (zero latency)
 	n, err := w.ResponseWriter.WriteString(data)
+	w.releaseRequestBodies(data)
 
 	// THEN: Capture for logging
 	if w.isStreaming && w.chunkChannel != nil {

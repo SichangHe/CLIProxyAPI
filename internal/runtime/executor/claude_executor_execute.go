@@ -263,7 +263,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	body = bodyForUpstream
 	bodyForTranslation := bodyForUpstream
 	if cchSigning {
-		bodyForUpstream, err = signAnthropicMessagesBody(bodyForUpstream)
+		bodyForUpstream, err = signAnthropicMessagesBodyInPlace(bodyForUpstream)
 		if err != nil {
 			return resp, fmt.Errorf("sign Claude CCH: %w", err)
 		}

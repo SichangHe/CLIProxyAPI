@@ -160,6 +160,8 @@ type deferredRequestBodyCapture struct {
 	sawEOF        bool
 	skipCapture   bool
 	truncated     bool
+	shared        []byte // shared is the whole body as the handler got it, which must not modify it.
+	released      bool   // released marks a body dropped because the reply had started.
 }
 
 func attachDeferredRequestBodyCapture(req *http.Request, logger logging.RequestLogger, requestInfo *RequestInfo, loggerEnabled, bodyCaptured bool) *deferredRequestBodyCapture {
@@ -178,6 +180,30 @@ func attachDeferredRequestBodyCapture(req *http.Request, logger logging.RequestL
 	req.Body = capture
 	requestInfo.deferredBodyCapture = capture
 	return capture
+}
+
+// ReadShared reads the whole body and keeps a reference to it instead of a copy in memory or on disk.
+func (c *deferredRequestBodyCapture) ReadShared() ([]byte, error) {
+	if c.bytesRead > 0 || c.finished || c.skipCapture {
+		return io.ReadAll(c)
+	}
+	body, err := util.ReadSized(c.body, c.contentLength)
+	c.bytesRead = int64(len(body))
+	c.sawEOF = err == nil
+	c.bytesCaptured = min(c.bytesRead, maxDeferredErrorRequestBodyBytes)
+	c.truncated = c.bytesCaptured < c.bytesRead
+	c.shared = body[:c.bytesCaptured:c.bytesCaptured]
+	return body, err
+}
+
+// Release drops the captured body once the reply has started, when only a broken reply could still need it.
+func (c *deferredRequestBodyCapture) Release() {
+	if c == nil || c.released || c.source != nil {
+		return
+	}
+	c.shared = nil
+	c.memBuf = bytes.Buffer{}
+	c.released = true
 }
 
 func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
@@ -307,6 +333,9 @@ func (c *deferredRequestBodyCapture) Bytes() ([]byte, string, error) {
 		}
 		return body, c.statusMarker(), nil
 	}
+	if c.shared != nil {
+		return c.shared, c.statusMarker(), nil
+	}
 	var body []byte
 	if c.memBuf.Len() > 0 {
 		body = bytes.Clone(c.memBuf.Bytes())
@@ -326,6 +355,9 @@ func (c *deferredRequestBodyCapture) statusMarker() string {
 		return ""
 	}
 	var markers []string
+	if c.released {
+		markers = append(markers, "[REQUEST BODY NOT KEPT: the reply had already started]")
+	}
 	if c.truncated {
 		markers = append(markers, fmt.Sprintf("[REQUEST BODY TRUNCATED: captured first %d bytes]", c.bytesCaptured))
 	}

@@ -641,6 +641,10 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 	if upstreamHeaders == nil && (passthroughHeadersEnabled || streamInterceptorsActive) {
 		upstreamHeaders = make(http.Header)
 	}
+	if !streamInterceptorsActive {
+		// The provider can no longer be asked again; do not hold the request during the reply.
+		req.Payload, opts.OriginalRequest = nil, nil
+	}
 	dataChan := make(chan []byte)
 	errChan := make(chan *interfaces.ErrorMessage, 1)
 

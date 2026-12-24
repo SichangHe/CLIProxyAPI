@@ -191,21 +191,27 @@ func (c *DeferredAPICapture) RecordRequest(body []byte, build func(index int, ca
 	return c.recordRequest(body, false, build)
 }
 
+// RecordSharedRequest is RecordRequest without a copy: body must not be modified afterwards.
+func (c *DeferredAPICapture) RecordSharedRequest(body []byte, build func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) DeferredAPIRequest) (DeferredAPIRequest, int, bool) {
+	fn, bytesUsed, _, ok := c.recordRequestWithReplace(body, false, func(b []byte) []byte { return b }, build)
+	return fn, bytesUsed, ok
+}
+
 // RecordOrReplacePendingRequest replaces the trailing request builder when its paired
 // response attempt has recorded no response details yet (for example when a websocket
 // request is immediately rejected during its HTTP upgrade handshake), or appends a new
 // request attempt otherwise.
 func (c *DeferredAPICapture) RecordOrReplacePendingRequest(body []byte, build func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) DeferredAPIRequest) (DeferredAPIRequest, int, bool, bool) {
-	fn, bytesUsed, replaced, ok := c.recordRequestWithReplace(body, true, build)
+	fn, bytesUsed, replaced, ok := c.recordRequestWithReplace(body, true, bytes.Clone, build)
 	return fn, bytesUsed, replaced, ok
 }
 
 func (c *DeferredAPICapture) recordRequest(body []byte, replacePending bool, build func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) DeferredAPIRequest) (DeferredAPIRequest, int, bool) {
-	fn, bytesUsed, _, ok := c.recordRequestWithReplace(body, replacePending, build)
+	fn, bytesUsed, _, ok := c.recordRequestWithReplace(body, replacePending, bytes.Clone, build)
 	return fn, bytesUsed, ok
 }
 
-func (c *DeferredAPICapture) recordRequestWithReplace(body []byte, replacePending bool, build func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) DeferredAPIRequest) (DeferredAPIRequest, int, bool, bool) {
+func (c *DeferredAPICapture) recordRequestWithReplace(body []byte, replacePending bool, own func([]byte) []byte, build func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) DeferredAPIRequest) (DeferredAPIRequest, int, bool, bool) {
 	if c == nil || build == nil {
 		return nil, 0, false, false
 	}
@@ -230,7 +236,7 @@ func (c *DeferredAPICapture) recordRequestWithReplace(body []byte, replacePendin
 			if captureLength > remaining {
 				captureLength = remaining
 			}
-			capturedBody := bytes.Clone(body[:captureLength])
+			capturedBody := own(body[:captureLength:captureLength])
 			bodyEmpty := len(body) == 0
 			bodyTruncated := captureLength < len(body)
 			c.requestBytes += captureLength
@@ -254,7 +260,7 @@ func (c *DeferredAPICapture) recordRequestWithReplace(body []byte, replacePendin
 	if captureLength > remaining {
 		captureLength = remaining
 	}
-	capturedBody := bytes.Clone(body[:captureLength])
+	capturedBody := own(body[:captureLength:captureLength])
 	bodyEmpty := len(body) == 0
 	bodyTruncated := captureLength < len(body)
 	c.requestBytes += captureLength
@@ -262,6 +268,20 @@ func (c *DeferredAPICapture) recordRequestWithReplace(body []byte, replacePendin
 	c.requests = append(c.requests, fn)
 	c.startAttemptLocked(index, captureLength)
 	return fn, c.requestBytes, false, true
+}
+
+// ReleaseRequestBodies replaces the captured upstream requests by a note, to free their bodies.
+func (c *DeferredAPICapture) ReleaseRequestBodies() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.requests {
+		c.requests[i] = func() []byte {
+			return fmt.Appendf(nil, "=== API REQUEST %d ===\n[NOT KEPT: the reply had already started]\n\n", i+1)
+		}
+	}
 }
 
 // HasRequests reports whether any deferred upstream requests were captured.

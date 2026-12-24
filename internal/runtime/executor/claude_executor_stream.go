@@ -90,6 +90,11 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	webSearchSessionKey, webSearchTTL, webSearchLimit := e.claudeWebSearchResultCacheScope(ctx, auth, from, req, opts, originalPayload)
 	ctx = helps.WithClaudeWebSearchResultRestore(ctx, webSearchSessionKey, webSearchTTL)
 
+	releaseSlot, err := helps.AcquirePreparationSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSlot()
 	isCompat := helps.APIKeyModelIsCompat(req)
 	originalTranslated, body, err := helps.TranslateRequestPairReturningError(ctx, opts.Headers, e.cfg, from, to, baseModel, originalPayload, req.Payload, true, isCompat)
 	if err != nil {
@@ -257,7 +262,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	body = bodyForUpstream
 	bodyForTranslation := bodyForUpstream
 	if cchSigning {
-		bodyForUpstream, err = signAnthropicMessagesBody(bodyForUpstream)
+		bodyForUpstream, err = signAnthropicMessagesBodyInPlace(bodyForUpstream)
 		if err != nil {
 			return nil, fmt.Errorf("sign Claude CCH: %w", err)
 		}
@@ -267,7 +272,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		return nil, errMidSystem
 	}
 	reporter.SetTranslatedReasoningEffort(bodyForUpstream, to.String())
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyForUpstream))
+	httpReq, releaseBody, err := helps.NewReleasableRequest(ctx, http.MethodPost, url, bodyForUpstream)
 	if err != nil {
 		return nil, err
 	}
@@ -286,6 +291,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	); errHeaders != nil {
 		return nil, errHeaders
 	}
+	releaseSlot()
 	threadBetas, errThread := e.prepareClaudeThreadBetas(ctx, httpReq, auth, bodyForUpstream, extraBetas, touchedPayloadPaths["betas"], incomingHeaders, wirePolicy.Uncloak, opts.Metadata, req.Metadata)
 	if errThread != nil {
 		return nil, errThread
@@ -297,6 +303,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		Method:    http.MethodPost,
 		Headers:   httpReq.Header.Clone(),
 		Body:      bodyForUpstream,
+		ShareBody: true,
 		Provider:  e.upstreamRequestLogProvider(),
 		AuthID:    authID,
 		AuthLabel: authLabel,
@@ -353,6 +360,15 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			log.Errorf("response body close error: %v", errClose)
 		}
 		return nil, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
+	}
+	releaseBody()
+	httpResp.Request = nil
+	if responseFormat == to {
+		// Passing events on needs no request; dropping it here frees it before a long reply.
+		req.Payload, opts.OriginalRequest, bodyForTranslation = nil, nil, nil
+		if !ojson.GetBytesNoCopy(body, "thread").Exists() {
+			body = nil // rememberClaudeOAuthToolAliases reads only the thread.
+		}
 	}
 	out := make(chan cliproxyexecutor.StreamChunk, 1)
 	go func() {

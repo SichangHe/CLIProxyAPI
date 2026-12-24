@@ -12,10 +12,27 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 )
 
 // MaxRequestBodyBytesContextKey stores the configured request body size limit (in bytes) on the Gin context.
 const MaxRequestBodyBytesContextKey = "maxRequestBodyBytes"
+
+// sharedBodyReader is a request body that keeps the returned bytes for error logs instead of copying them.
+type sharedBodyReader interface {
+	ReadShared() ([]byte, error)
+}
+
+// ReadRawRequestBody reads the incoming request body as sent. The result is shared: callers must not modify it.
+func ReadRawRequestBody(c *gin.Context) ([]byte, error) {
+	if c == nil || c.Request == nil || c.Request.Body == nil {
+		return nil, errors.New("cannot read nil body")
+	}
+	if shared, ok := c.Request.Body.(sharedBodyReader); ok {
+		return shared.ReadShared()
+	}
+	return util.ReadSized(c.Request.Body, c.Request.ContentLength)
+}
 
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
@@ -24,7 +41,7 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 	if c != nil {
 		maxBytes = c.GetInt64(MaxRequestBodyBytesContextKey)
 	}
-	raw, err := c.GetRawData()
+	raw, err := ReadRawRequestBody(c)
 	if err != nil {
 		return nil, err
 	}

@@ -193,12 +193,13 @@ func TestNormalizeClaudeCCHInput_PreservesRawJSON(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := normalizeClaudeCCHInput([]byte(tt.body))
+			var got bytes.Buffer
+			err := writeClaudeCCHInput(&got, []byte(tt.body))
 			if err != nil {
-				t.Fatalf("normalizeClaudeCCHInput() error = %v", err)
+				t.Fatalf("writeClaudeCCHInput() error = %v", err)
 			}
-			if string(got) != tt.want {
-				t.Fatalf("normalized body = %s, want %s", got, tt.want)
+			if got.String() != tt.want {
+				t.Fatalf("normalized body = %s, want %s", got.String(), tt.want)
 			}
 		})
 	}

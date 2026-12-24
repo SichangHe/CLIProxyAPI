@@ -37,6 +37,7 @@ type UpstreamRequestLog struct {
 	Method    string
 	Headers   http.Header
 	Body      []byte
+	ShareBody bool // ShareBody promises that Body is never modified, so that logging need not copy it.
 	Provider  string
 	AuthID    string
 	AuthLabel string
@@ -159,7 +160,11 @@ func buildDeferredAPIRequestCallback(capturedInfo UpstreamRequestLog, index int,
 
 func deferAPIRequestToCapture(capture *logging.DeferredAPICapture, info UpstreamRequestLog) (logging.DeferredAPIRequest, int, bool) {
 	capturedInfo := info
-	return capture.RecordRequest(info.Body, func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) logging.DeferredAPIRequest {
+	record := capture.RecordRequest
+	if info.ShareBody {
+		record = capture.RecordSharedRequest
+	}
+	return record(info.Body, func(index int, capturedAt time.Time, capturedBody []byte, bodyEmpty, bodyTruncated bool) logging.DeferredAPIRequest {
 		return buildDeferredAPIRequestCallback(capturedInfo, index, capturedAt, capturedBody, bodyEmpty, bodyTruncated)
 	})
 }

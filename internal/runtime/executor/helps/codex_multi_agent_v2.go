@@ -1,6 +1,7 @@
 package helps
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 
@@ -140,6 +141,10 @@ func TranslateRequestPairWithAPIKeyModelCompatibilityAndUpdateIntent(ctx context
 	original, updatesChanged, err = TranslateRequestWithAPIKeyModelCompatibilityAndUpdateIntent(ctx, headers, cfg, from, to, model, originalPayload, stream, isCompat)
 	if sameByteSlice(originalPayload, requestPayload) {
 		// A single translation serves both payloads, so its error is the working error.
+		if !sameByteSlice(original, requestPayload) && bytes.Equal(original, requestPayload) {
+			// Translation only copied: the caller's bytes serve as the baseline, the copy as the working payload.
+			return requestPayload, original, updatesChanged, err
+		}
 		return original, append([]byte(nil), original...), updatesChanged, err
 	}
 	// Only the working payload is sent upstream, so only its error counts.
