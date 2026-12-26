@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestReleasableRequestSendsBodyAndLetsGo(t *testing.T) {
@@ -53,6 +54,16 @@ func TestPreparationSlotsAreBoundedAndCancelable(t *testing.T) {
 	cancel()
 	if _, err := AcquirePreparationSlot(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("with all slots taken: %v", err)
+	}
+	defer func(wait time.Duration) { maxPreparationWait = wait }(maxPreparationWait)
+	maxPreparationWait = 10 * time.Millisecond
+	overflow, err := AcquirePreparationSlot(context.Background())
+	if err != nil {
+		t.Fatalf("with all slots stuck: %v", err)
+	}
+	overflow()
+	if n := len(preparationSlots); n != maxConcurrentPreparations {
+		t.Fatalf("release without a slot left %d slots taken, want %d", n, maxConcurrentPreparations)
 	}
 	for _, release := range releases {
 		release()

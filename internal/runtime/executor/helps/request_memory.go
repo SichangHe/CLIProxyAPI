@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // maxConcurrentPreparations bounds how many requests are rewritten for the provider at the same moment.
@@ -17,14 +18,23 @@ const maxConcurrentPreparations = 4
 
 var preparationSlots = make(chan struct{}, maxConcurrentPreparations)
 
-// AcquirePreparationSlot waits for a turn to rewrite a request. The caller must give the slot back
-// before it waits for the network; release may be called more than once.
+// maxPreparationWait is far above the wait in a burst of 110 requests, which is about 1 s.
+// After it the slot holders are probably stuck, and using more memory is better than stopping every new request.
+var maxPreparationWait = 10 * time.Second
+
+// AcquirePreparationSlot waits for a turn to rewrite a request, or goes on without one after maxPreparationWait.
+// The caller must call release before it waits for the network; it may be called more than once.
 func AcquirePreparationSlot(ctx context.Context) (release func(), err error) {
+	timer := time.NewTimer(maxPreparationWait)
+	defer timer.Stop()
 	select {
 	case preparationSlots <- struct{}{}:
 		return sync.OnceFunc(func() { <-preparationSlots }), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-timer.C:
+		LogWithRequestID(ctx).Warnf("all %d request preparation slots were taken for %s; going on without one", maxConcurrentPreparations, maxPreparationWait)
+		return func() {}, nil
 	}
 }
 
