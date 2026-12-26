@@ -147,8 +147,10 @@ func (m *Manager) recordCanceledUpstreamCooldown(ctx context.Context, auth *Auth
 func (m *Manager) wrapStreamResult(ctx context.Context, auth *Auth, provider, resultModel, routeModel string, headers http.Header, buffered []cliproxyexecutor.StreamChunk, remaining <-chan cliproxyexecutor.StreamChunk, aliasResult OAuthModelAliasResult, ephemeralResult bool, opts cliproxyexecutor.Options, executionSeq uint64) *cliproxyexecutor.StreamResult {
 	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
 	accessToken := authAccessTokenForRequest(ctx, auth, opts.Headers)
-	if _, needsRequest := m.Selector().(interface{ OnResult(Result) }); !needsRequest {
-		opts.OriginalRequest = nil // Only session affinity reads the request again; do not hold it during the reply.
+	if _, noop := m.hook.(NoopHook); noop {
+		if _, needsRequest := m.Selector().(interface{ OnResult(Result) }); !needsRequest {
+			opts.OriginalRequest = nil
+		}
 	}
 	out := make(chan cliproxyexecutor.StreamChunk)
 	streamStart := time.Now()
